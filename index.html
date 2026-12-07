@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenMotion Studio | Pulse Demo</title>
+<style>
+:root{color-scheme:dark;font:15px system-ui;background:#101117;color:#f3eee5}main{width:min(920px,92vw);margin:30px auto}h1{letter-spacing:-.05em;margin:0}.sub{color:#b9bccd;margin:.5em 0 1em}canvas{display:block;width:100%;height:auto;border:1px solid #3b3b50;border-radius:12px}fieldset{display:flex;flex-wrap:wrap;align-items:center;gap:.7rem;border:0;padding:1em 0}button,input{font:inherit}button{padding:.5em .8em;border-radius:6px;border:1px solid #6e6685;background:#252234;color:inherit}button:disabled{opacity:.5}#status{color:#b9bccd}.seek{width:min(260px,55vw)}
+</style>
+<main><h1>OpenMotion Studio</h1><p class="sub">Pulse Demo · A beat grid for cuts, type, and shape animation</p>
+<canvas id="screen" width="1280" height="720" aria-label="Animated motion-graphics preview"></canvas>
+<fieldset><button id="play">Play</button><label>Position <input id="seek" class="seek" type="range" min="0" step="0.01" value="0"></label><label>BPM <input id="bpm" type="number" min="70" max="180" value="120"></label><label><input id="sound" type="checkbox"> Synth clicks</label><button id="export">Export silent WebM</button></fieldset>
+<div id="status" role="status"></div></main>
+<script>
+function clampBpm(value) {
+  const n=Number(value);
+  return value!=='' && Number.isFinite(n) ? Math.min(180,Math.max(70,Math.round(n))) : 120;
+}
+function timing(seconds,bpm) {
+  const totalBeats=16, duration=totalBeats*60/clampBpm(bpm);
+  const secondsInLoop=((seconds%duration)+duration)%duration;
+  const position=secondsInLoop*totalBeats/duration;
+  const beat=Math.floor(position), phase=position-beat;
+  return {duration,beat,phase,scene:Math.floor(beat/4),sceneBeat:position%4,totalBeats};
+}
+
+const $=id=>document.getElementById(id), canvas=$('screen'), ctx=canvas.getContext('2d');
+const W=canvas.width,H=canvas.height,TAU=Math.PI*2;
+const palettes=[['#160f2b','#ff78b4','#f5e9fd'],['#071b21','#54eeb9','#ebffeb'],['#271207','#ffae5c','#fff2dd'],['#0d1335','#8e9fff','#f1f1ff']];
+const titles=['FIND','THE','NEXT','BEAT'];
+let bpm=120, t=0, playing=false, base=0, lastBeat=-1, audio, exportState=null;
+const wrap=(n,m)=>((n%m)+m)%m;
+function draw(seconds){
+ const {beat,phase,scene,sceneBeat,totalBeats}=timing(seconds,bpm);
+ const [bg,accent,paper]=palettes[scene], hit=Math.exp(-phase*8);
+ ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);
+ ctx.globalAlpha=.2;ctx.strokeStyle=accent;ctx.lineWidth=1;
+ for(let i=0;i<=16;i++){let x=80+i*70;ctx.beginPath();ctx.moveTo(x,90);ctx.lineTo(x,630);ctx.stroke()}
+ for(let j=0;j<=8;j++){let y=90+j*67.5;ctx.beginPath();ctx.moveTo(80,y);ctx.lineTo(1200,y);ctx.stroke()}
+ ctx.globalAlpha=1;
+ ctx.save();ctx.translate(W/2,H/2);
+ for(let i=0;i<11;i++){
+  const r=145+i*32+hit*15;ctx.save();ctx.rotate((i+1)*.17+seconds*(scene%2?-.18:.18));
+  ctx.strokeStyle=accent;ctx.globalAlpha=(.3+i*.045)*(1-hit*.18);ctx.lineWidth=i%3===0?3:1.5;
+  ctx.beginPath();if(scene===0)ctx.arc(0,0,r,i*.22,i*.22+4.4);else if(scene===1)ctx.rect(-r*.72,-r*.72,r*1.44,r*1.44);else for(let k=0;k<6;k++){let a=k*TAU/5; if(k)ctx.lineTo(Math.cos(a)*r,Math.sin(a)*r);else ctx.moveTo(Math.cos(a)*r,Math.sin(a)*r)}
+  ctx.stroke();ctx.restore();
+ }
+ ctx.rotate(Math.sin(sceneBeat*Math.PI/2)*.035);
+ ctx.scale(1+hit*.12,1-hit*.09);ctx.font='950 162px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';
+ ctx.lineWidth=13;ctx.strokeStyle=bg;ctx.strokeText(titles[scene],0,3);ctx.fillStyle=paper;ctx.fillText(titles[scene],0,3);ctx.restore();
+ ctx.fillStyle=accent;ctx.font='700 21px system-ui';ctx.textAlign='left';ctx.textBaseline='alphabetic';
+ ctx.fillText('OPENMOTION / PULSE STUDY',80,66);
+ ctx.textAlign='right';ctx.fillText(String(scene+1).padStart(2,'0')+' / 04',1200,66);
+ for(let i=0;i<totalBeats;i++){ctx.globalAlpha=i===beat?1:.28;ctx.fillRect(80+i*70,656,i===beat?56:33,i===beat?10:4)}ctx.globalAlpha=1;
+}
+async function enableAudio(){if(!$('sound').checked)return;const Audio=window.AudioContext||window.webkitAudioContext;if(!Audio)return;audio ||= new Audio();if(audio.state!=='running')await audio.resume();}
+function tick(beat){if(!audio||audio.state!=='running'||!$('sound').checked)return;let now=audio.currentTime,g=audio.createGain(),o=audio.createOscillator();o.frequency.setValueAtTime(beat%4===0?320:480,now); g.gain.setValueAtTime(.13,now);g.gain.exponentialRampToValueAtTime(.001,now+.075);o.connect(g);g.connect(audio.destination);o.start(now);o.stop(now+.08)}
+function updateStatus(message){const {duration}=timing(0,bpm);$('seek').max=duration.toFixed(4);$('status').textContent=message||duration.toFixed(2)+' s · 16 beats · no external assets';}
+function frame(now){
+ if(exportState){
+  const elapsed=(now-exportState.start)/1000;
+  if(elapsed>=timing(0,bpm).duration){exportState.rec.stop();exportState=null;}else draw(elapsed);
+ }else{
+  if(playing)t=wrap((now-base)/1000,timing(0,bpm).duration);
+  const beat=timing(t,bpm).beat;if(playing&&beat!==lastBeat)tick(beat);lastBeat=beat;$('seek').value=t;draw(t);
+ }
+ requestAnimationFrame(frame);
+}
+$('play').addEventListener('click',async()=>{if(!playing){try{await enableAudio()}catch{}base=performance.now()-t*1000;lastBeat=-1;}playing=!playing;$('play').textContent=playing?'Pause':'Play'});
+$('seek').addEventListener('input',()=>{t=Number($('seek').value);base=performance.now()-t*1000;lastBeat=-1});
+$('bpm').addEventListener('change',()=>{bpm=clampBpm($('bpm').value);$('bpm').value=bpm;t=0;base=performance.now();lastBeat=-1;updateStatus()});
+$('sound').addEventListener('change',()=>enableAudio().catch(()=>{}));
+$('export').addEventListener('click',()=>{
+ if(exportState)return;
+ if(!canvas.captureStream||!window.MediaRecorder||!MediaRecorder.isTypeSupported('video/webm')){updateStatus('WebM recording unavailable in this browser. Try Chrome or Edge.');return;}
+ const recorder=new MediaRecorder(canvas.captureStream(30),{mimeType:'video/webm',videoBitsPerSecond:6000000}), chunks=[];
+ const controls=[$('play'),$('seek'),$('bpm'),$('export')];
+ recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+ recorder.onstop=()=>{recorder.stream.getTracks().forEach(track=>track.stop());let blob=new Blob(chunks,{type:'video/webm'});if(blob.size){let url=URL.createObjectURL(blob), link=document.createElement('a');link.href=url;link.download='openmotion-pulse-'+bpm+'bpm.webm';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}controls.forEach(e=>e.disabled=false);updateStatus(blob.size?'Silent WebM downloaded.':'Recording was empty.');};
+ playing=false;$('play').textContent='Play';controls.forEach(e=>e.disabled=true);draw(0);recorder.start();exportState={rec:recorder,start:performance.now()};updateStatus('Recording one loop in real time…');
+});
+draw(0);updateStatus();requestAnimationFrame(frame);
+</script></html>

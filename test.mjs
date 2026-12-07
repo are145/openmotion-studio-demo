@@ -1,0 +1,21 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+const page=readFileSync(new URL('./index.html',import.meta.url),'utf8');
+const code=page.match(/<script>([\s\S]*?)<\/script>/)[1], noop=()=>{};
+const ctx=new Proxy({}, {get:()=>noop});
+const map=new Map();
+const document={getElementById(id){if(!map.has(id))map.set(id,{value:0,width:1280,height:720,getContext:()=>ctx,addEventListener:noop});return map.get(id);}};
+const c=vm.createContext({document,requestAnimationFrame:noop,performance});
+vm.runInContext(code,c);
+const run=x=>vm.runInContext(x,c);
+assert.equal(run('timing(0,120).duration'),8);
+assert.equal(run('timing(2,120).scene'),1);
+assert.equal(run('timing(6,120).scene'),3);
+assert.equal(run('timing(8,120).beat'),0);
+assert.equal(run('clampBpm(999)'),180);
+assert.equal(run('clampBpm("")'),120);
+for(const t of [0,.2,1.9,2,3.8,4,5.9,6,7.98])run('draw('+t+')');
+assert.doesNotMatch(page,/<(?:script|link|audio|video|img)\b[^>]*(?:src|href)\s*=/i);
+console.log('Timing, render paths and standalone-asset checks passed.');
+
